@@ -1,0 +1,21 @@
+{
+  "name": "pi-kafka-spark",
+  "dockerComposeFile": ["docker-compose.yml"],
+  "service": "backend-lb",
+  "workspaceFolder": "/workspaces/pi-kafka-spark",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.debugpy",
+        "ms-azuretools.vscode-docker",
+        "dbaeumer.vscode-eslint"
+      ]
+    }
+  },
+  "mounts": [
+    "source=${localWorkspaceFolder},target=/workspaces/pi-kafka-spark,type=bind"
+  ],
+  "forwardPorts": [5173, 8000, 9092, 5678, 5690],
+  "shutdownAction" : "stopCompose"
+}

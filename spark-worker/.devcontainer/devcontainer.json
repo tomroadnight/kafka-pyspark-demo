@@ -1,0 +1,13 @@
+{
+  "name": "Spark Worker",
+  "dockerFile": "../Dockerfile",
+  "workspaceFolder": "/workspaces/pi-kafka-spark/spark-worker",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python"
+      ]
+    }
+  },
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt"
+}

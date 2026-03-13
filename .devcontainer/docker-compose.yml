@@ -1,0 +1,147 @@
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+
+  kafka-2:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 2
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+
+  kafka-3:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9094:9094"
+    environment:
+      KAFKA_BROKER_ID: 3
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9094
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092,kafka-2:9093,kafka-3:9094
+    depends_on:
+      - kafka
+      - kafka-2
+      - kafka-3
+
+  backend:
+    build: ../backend
+    entrypoint: /bin/bash
+    command: ["/app/entrypoint.sh"]
+    deploy:
+      replicas: 3
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9093,kafka-3:9094
+      REQUEST_TOPIC: pi.requests
+      RESULT_TOPIC: pi.results
+      DEBUG: "0"
+    # ports:
+    #   - "5678:5678"
+    expose:
+      - "8000"
+    depends_on:
+      kafka:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  backend-lb:
+    image: nginx:1.27
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../nginx/backend.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+
+  spark-worker:
+    build: 
+      context: ..
+      dockerfile: spark-worker/Dockerfile
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          cpus: "2"
+        reservations:
+          cpus: "2"
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9093,kafka-3:9094
+      REQUEST_TOPIC: pi.requests
+      RESULT_TOPIC: pi.results
+      DEBUG: "0"
+      SPARK_WORKERS_COUNT: 3
+    # ports: Only use when replica = 1
+    #   - "5690:5690"
+    depends_on: [kafka, redis]
+
+  frontend:
+    build:
+      context: ../frontend
+      args:
+        - VITE_WS_URL=ws://localhost:8000/ws
+    environment:
+      - VITE_WS_URL=ws://localhost:8000/ws
+
+    deploy:
+      replicas: 3
+    expose:
+      - "5173"
+
+  frontend-lb:
+    image: nginx:1.27
+    ports:
+      - "5173:5173"
+    volumes:
+      - ../nginx/frontend.conf:/etc/nginx/nginx.conf:ro
+    depends_on: [frontend]

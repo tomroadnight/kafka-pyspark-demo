@@ -1,0 +1,39 @@
+{
+    "version": "0.1.0",
+    "configurations": [
+        {
+            "name": "Attach Backend Debugger",
+            "type": "debugpy",
+            "request": "attach",
+            "connect": {
+                "host": "localhost",
+                "port": 5678
+            },
+            "pathMappings": [
+                {
+                    "localRoot": "${workspaceFolder}/backend",
+                    "remoteRoot": "/backend"
+                }
+            ],
+            "logToFile": false,
+            "justMyCode": false
+        },
+        {
+            "name": "Attach Spark Worker Debugger",
+            "type": "debugpy",
+            "request": "attach",
+            "connect": {
+                "host": "localhost",
+                "port": 5690
+            },
+            "pathMappings": [
+                {
+                    "localRoot": "${workspaceFolder}/spark-worker",
+                    "remoteRoot": "/spark-worker"
+                }
+            ],
+            "logToFile": false,
+            "justMyCode": false
+        }
+    ]
+}
