@@ -10,7 +10,7 @@ Open the root folder in VS Code and choose **Reopen in Container**. The default 
 uses the Docker Compose file to start the full stack; after build you can visit:
 
 - Frontend LB: http://localhost:5173
-- Backend LB : http://localhost:8000
+- Kafka UI : http://localhost:8080
 
 ## Debugging the Backend
 
