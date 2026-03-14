@@ -118,8 +118,8 @@ def result_listener():
         try:
             consumer = Consumer({
                 "bootstrap.servers": KAFKA_BOOTSTRAP,
-                "group.id": "backend-results",
-                "auto.offset.reset": "earliest",
+                "group.id": f"backend-results-{BACKEND_INSTANCE_ID}",
+                "auto.offset.reset": "latest",
                 "enable.auto.commit": True,
             })
             consumer.subscribe([RESULT_TOPIC])
@@ -140,6 +140,7 @@ def result_listener():
             msg = consumer.poll(1.0)
             if msg is None:
                 continue
+
             if msg.error():
                 # Log and continue; confluent_kafka uses msg.error() for both errors and EOF
                 logger.error("Kafka consumer error: %s", msg.error())
@@ -159,15 +160,6 @@ def result_listener():
             logger.debug("result_listener got message: %s", payload)
             if not job_id:
                 logger.warning("result_listener got message without job_id: %s", payload)
-                continue
-
-            # Check if this job belongs to this backend instance
-            job_backend_id = redis.get(f"job:{job_id}:backend")
-            if job_backend_id != BACKEND_INSTANCE_ID:
-                # This result is for a different backend instance, skip it
-                logger.debug(
-                    "result_listener skipping job %s owned by backend %s", job_id, job_backend_id
-                )
                 continue
 
             ws = job_to_ws.get(job_id)
@@ -240,7 +232,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             # Produce JSON payload using confluent_kafka.Producer
             p = get_producer()
-            payload = {"job_id": job_id, "samples": samples, "ts": time.time()}
+            payload = {"job_id": job_id, "samples": samples, "ts": time.time(), "backend": BACKEND_INSTANCE_ID}
             try:
                 p.produce(
                     REQUEST_TOPIC,

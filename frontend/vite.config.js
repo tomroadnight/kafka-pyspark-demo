@@ -12,8 +12,6 @@ export default defineConfig({
         name: "Pi via Kafka + Spark",
         short_name: "PiSpark",
         description: "Compute pi via Kafka + PySpark with realtime updates",
-        theme_color: "#111827",
-        background_color: "#111827",
         display: "standalone",
         start_url: "/",
       },

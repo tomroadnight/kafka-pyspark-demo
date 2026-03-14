@@ -22,21 +22,21 @@ KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP")
 REQUEST_TOPIC = os.getenv("REQUEST_TOPIC")
 RESULT_TOPIC = os.getenv("RESULT_TOPIC")
 
-producer = None
+producer = {}
 spark = None
 
-def get_producer():
+def get_producer(backend_id: str) -> Producer:
     global producer
-    if producer is None:
+    if producer.get(backend_id) is None:
         while True:
             try:
-                producer = Producer({
+                producer[backend_id] = Producer({
                     "bootstrap.servers": KAFKA_BOOTSTRAP,
                     "retries": 5
                 })
 
                 # Test connectivity by polling internal events
-                producer.poll(0)
+                producer[backend_id].poll(0)
 
                 logger.info("Connected to Kafka broker at %s", KAFKA_BOOTSTRAP)
                 break
@@ -48,7 +48,7 @@ def get_producer():
                     err,
                 )
                 time.sleep(2)
-    return producer
+    return producer[backend_id]
 
 def compute_pi(samples: int, sc) -> float:
     def inside(_):
@@ -65,7 +65,7 @@ def get_consumer():
     config = {
         "bootstrap.servers": KAFKA_BOOTSTRAP,
         "group.id": "spark-worker",
-        "auto.offset.reset": "earliest",
+        "auto.offset.reset": "latest",
         "enable.auto.commit": True,
     }
 
@@ -77,36 +77,6 @@ def get_consumer():
             # Subscribe to topic
             consumer.subscribe([REQUEST_TOPIC])
             logger.info("Connected to Kafka request topic %s", REQUEST_TOPIC)
-
-            # Timestamp to reset to
-            timestamp_ms = int(time.time() * 1000)
-
-            # Fetch metadata
-            admin = AdminClient({"bootstrap.servers": KAFKA_BOOTSTRAP})
-            md = admin.list_topics(timeout=5)
-
-            # Build timestamp lookup for each partition
-            # build list of TopicPartition objects with timestamp in the offset field
-            partition_ids = list(md.topics[REQUEST_TOPIC].partitions.keys())
-            tps_for_time = [TopicPartition(REQUEST_TOPIC, pid, timestamp_ms) for pid in partition_ids]
-
-            #query offsets for the given timestamp
-            offsets_for_times = consumer.offsets_for_times(tps_for_time, timeout=5)
-
-            # offsets_for_times is a list of TopicPartition objects with resolved offsets (or offset == -1)
-            new_offsets = []
-            for tp in offsets_for_times:
-                if tp is None:
-                    continue
-                # tp.offset == -1 means no message at/after timestamp for that partition
-                if tp.offset is not None and tp.offset >= 0:
-                    new_offsets.append(TopicPartition(tp.topic, tp.partition, tp.offset))
-
-            if new_offsets:
-                consumer.commit(offsets=new_offsets, asynchronous=False)
-                logger.info("Committed offsets for group %s to timestamp %s", config["group.id"], timestamp_ms)
-            else:
-                logger.info("No offsets found for timestamp %s; leaving offsets unchanged", timestamp_ms)
 
             return consumer
 
@@ -154,6 +124,8 @@ def main():
         logger.info("Received job %s: %s", job_id, req)
         try:
             samples = int(req.get("samples"))
+            producer = get_producer(req.get("backend"))
+            result_topic = RESULT_TOPIC
             started = time.time()
 
             logger.info("Computing pi for job %s with %s samples", job_id, samples)
@@ -169,9 +141,8 @@ def main():
                 }
             logger.info("Publishing result for job %s: %s", job_id, result)
 
-            # synchronous produce (raises on failure)
             try:
-                get_producer().produce(RESULT_TOPIC, value=json.dumps(result).encode("utf-8"))            
+                producer.produce(result_topic, key=req.get("backend").encode(), value=json.dumps(result).encode("utf-8"))            
             except Exception:
                 logger.exception("Failed to produce result for job %s", job_id)
                 # fall through to send an error result below
@@ -184,11 +155,11 @@ def main():
                 "computed_at": time.time(),
             }
             try:
-                get_producer().produce(RESULT_TOPIC, value=json.dumps(error_payload).encode("utf-8"))
+                producer.produce(result_topic, value=json.dumps(error_payload).encode("utf-8"))
             except Exception:
                 logger.exception("Failed to produce error result for job %s", job_id)
 
-        get_producer().flush()  # ensure message is sent before processing next job
+        producer.flush()  # ensure message is sent before processing next job
 
 
 if __name__ == "__main__":

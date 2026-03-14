@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 
-const API_BASE = import.meta.env.VITE_API_BASE;
-
-function wsUrlFromApiBase(apiBase) {
+function wsUrlFromApiBase() {
   // Prefer explicit WebSocket URL provided via docker-compose / Vite env
   const envWs = import.meta.env.VITE_WS_URL;
   if (envWs) {
@@ -29,7 +27,7 @@ export default function App() {
   const [lastMessage, setLastMessage] = useState(null);
 
   const wsRef = useRef(null);
-  const wsUrl = useMemo(() => wsUrlFromApiBase(API_BASE), []);
+  const wsUrl = useMemo(() => wsUrlFromApiBase(), []);
 
   useEffect(() => {
     console.debug("Connecting to WebSocket", wsUrl);
@@ -60,9 +58,7 @@ export default function App() {
         setJobId(msg.job_id);
         setResult(null);
         setStatus("running");
-      }
-
-      if (msg.type === "result") {
+      } else if (msg.type === "result") {
         setResult(msg);
         setStatus(msg.error ? "error" : "done");
       }
