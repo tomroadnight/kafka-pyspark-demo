@@ -1,106 +1,157 @@
 
+name: pi-kafka-spark
+
 services:
   redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    image: redis:8.8.4-alpine
+    networks: [data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.6.1
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-    healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "2181"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   kafka:
-    image: confluentinc/cp-kafka:7.6.1
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-    ports:
-      - "9092:9092"
+    image: confluentinc/cp-kafka:8.4.1
+    networks: [data]
     environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   kafka-2:
-    image: confluentinc/cp-kafka:7.6.1
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-    ports:
-      - "9093:9093"
+    image: confluentinc/cp-kafka:8.4.1
+    networks: [data]
     environment:
-      KAFKA_BROKER_ID: 2
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   kafka-3:
-    image: confluentinc/cp-kafka:7.6.1
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-    ports:
-      - "9094:9094"
+    image: confluentinc/cp-kafka:8.4.1
+    networks: [data]
     environment:
-      KAFKA_BROKER_ID: 3
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9094
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9094
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  kafka-init:
+    image: confluentinc/cp-kafka:8.4.1
+    networks: [data]
+    entrypoint: ["/bin/bash"]
+    command:
+      - "-ec"
+      - "kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic pi.requests --partitions 3 --replication-factor 3 && kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic pi.results --partitions 3 --replication-factor 3"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
 
   kafka-ui:
-    image: provectuslabs/kafka-ui
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    networks: [application, data]
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: local
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092,kafka-2:9093,kafka-3:9094
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092,kafka-2:9092,kafka-3:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
     depends_on:
-      - kafka
-      - kafka-2
-      - kafka-3
+      kafka:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
 
   backend:
     build: ../backend
     entrypoint: /bin/bash
     command: ["/app/entrypoint.sh"]
+    volumes:
+      - ../backend:/app:ro
     deploy:
-      replicas: 3
+      replicas: 1
     environment:
-      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9093,kafka-3:9094
+      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9092,kafka-3:9092
       REQUEST_TOPIC: pi.requests
       RESULT_TOPIC: pi.results
-      DEBUG: "0"
+      DEBUG: "1"
     # ports:
     #   - "5678:5678"
     expose:
       - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    networks: [backend, data]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
     depends_on:
-      kafka:
-        condition: service_started
+      kafka-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
   backend-lb:
-    image: nginx:1.27
+    image: nginx:1.31.10-alpine
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ../nginx/backend.conf:/etc/nginx/nginx.conf:ro
+    networks: [application, backend]
+    security_opt: [no-new-privileges:true]
     depends_on:
       - backend
 
@@ -108,6 +159,8 @@ services:
     build: 
       context: ..
       dockerfile: spark-worker/Dockerfile
+    volumes:
+      - ../spark-worker:/app:ro
     deploy:
       replicas: 3
       resources:
@@ -116,14 +169,21 @@ services:
         reservations:
           cpus: "2"
     environment:
-      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9093,kafka-3:9094
+      KAFKA_BOOTSTRAP: kafka:9092,kafka-2:9092,kafka-3:9092
       REQUEST_TOPIC: pi.requests
       RESULT_TOPIC: pi.results
       DEBUG: "0"
       SPARK_WORKERS_COUNT: 3
     # ports: Only use when replica = 1
     #   - "5690:5690"
-    depends_on: [kafka, redis]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks: [data, debug]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
 
   frontend:
     build:
@@ -132,16 +192,33 @@ services:
         - VITE_WS_URL=ws://localhost:8000/ws
     environment:
       - VITE_WS_URL=ws://localhost:8000/ws
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    networks: [application, backend, debug]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
 
     deploy:
-      replicas: 3
+      replicas: 1
     expose:
       - "5173"
 
   frontend-lb:
-    image: nginx:1.27
+    image: nginx:1.31.10-alpine
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ../nginx/frontend.conf:/etc/nginx/nginx.conf:ro
+    networks: [application]
+    security_opt: [no-new-privileges:true]
     depends_on: [frontend]
+
+networks:
+  application:
+  backend:
+    internal: true
+  data:
+    internal: true
+  debug:
+    internal: true

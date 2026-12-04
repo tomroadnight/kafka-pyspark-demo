@@ -6,10 +6,10 @@ import uuid
 import threading
 import asyncio
 import socket
+from contextlib import asynccontextmanager
 from typing import Dict, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from confluent_kafka import Producer, Consumer
 import redis
 
@@ -19,34 +19,33 @@ logging.basicConfig(
 )
 logger = logging.getLogger("backend")
 
-from debug_utils import init_debugpy
-
-# Initialize debugger (only active if DEBUG=1 is set)
-init_debugpy()
-
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP")
 REQUEST_TOPIC = os.getenv("REQUEST_TOPIC")
 RESULT_TOPIC = os.getenv("RESULT_TOPIC")
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+ALLOWED_ORIGINS = {
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+}
+MIN_SAMPLES = 1_000
+MAX_SAMPLES = 10_000_000
 
 # Generate unique backend instance ID from hostname
 BACKEND_INSTANCE_ID = socket.gethostname()
 
-app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 # producer is initialised lazily in startup so we can wait for Kafka to be ready
 producer: Optional[Producer] = None
 
 # Redis client for distributed job tracking across multiple backend replicas
 redis_client: Optional[redis.Redis] = None
+result_listener_stop = threading.Event()
 
 def get_redis() -> redis.Redis:
     global redis_client
@@ -96,6 +95,9 @@ def get_producer() -> Producer:
                 time.sleep(2)
     return producer
 
+def validate_samples(samples) -> bool:
+    return type(samples) is int and MIN_SAMPLES <= samples <= MAX_SAMPLES
+
 job_to_ws: Dict[str, WebSocket] = {}
 ws_to_job: Dict[WebSocket, str] = {}
 
@@ -106,6 +108,13 @@ async def ws_send_safe(ws: WebSocket, payload: dict):
         await ws.send_text(json.dumps(payload))
     except Exception:
         pass
+
+async def send_result_safe(job_id: str, ws: WebSocket, payload: dict):
+    await ws_send_safe(ws, {"type": "result", **payload})
+    if job_to_ws.get(job_id) is ws:
+        job_to_ws.pop(job_id, None)
+    if ws_to_job.get(ws) == job_id:
+        ws_to_job.pop(ws, None)
 
 def result_listener():
     """
@@ -136,7 +145,7 @@ def result_listener():
     redis = get_redis()
 
     try:
-        while True:
+        while not result_listener_stop.is_set():
             msg = consumer.poll(1.0)
             if msg is None:
                 continue
@@ -174,7 +183,7 @@ def result_listener():
 
             logger.info("result_listener sending result for job %s", job_id)
             asyncio.run_coroutine_threadsafe(
-                ws_send_safe(ws, {"type": "result", **payload}),
+                send_result_safe(job_id, ws, payload),
                 loop,
             )
 
@@ -189,21 +198,36 @@ def result_listener():
         except Exception:
             pass
 
-@app.on_event("startup")
-def startup():
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     global loop
     loop = asyncio.get_event_loop()
     logger.info("backend startup: instance %s", BACKEND_INSTANCE_ID)
 
-    # Initialize Redis connection on startup
     get_redis()
+    result_listener_stop.clear()
+    listener = threading.Thread(target=result_listener, daemon=True)
+    listener.start()
+    yield
+    result_listener_stop.set()
+    listener.join(timeout=3)
+    if redis_client is not None:
+        redis_client.close()
 
-    # Start background thread to listen for results from Kafka
-    t = threading.Thread(target=result_listener, daemon=True)
-    t.start()
+app.router.lifespan_context = lifespan
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "instance": BACKEND_INSTANCE_ID}
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    origin = ws.headers.get("origin")
+    if origin not in ALLOWED_ORIGINS:
+        logger.warning("Rejected WebSocket connection from origin %s", origin)
+        await ws.close(code=1008)
+        return
+
     await ws.accept()
     logger.info("WebSocket connected: %s", ws.client)
     await ws.send_text(json.dumps({"type": "hello", "message": "connected"}))
@@ -211,14 +235,48 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         while True:
             raw = await ws.receive_text()
-            msg = json.loads(raw)
-            logger.info("WebSocket message received: %s", msg)
+            if len(raw) > 1024:
+                await ws.send_text(json.dumps({"type": "error", "message": "message too large"}))
+                continue
+
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                await ws.send_text(json.dumps({"type": "error", "message": "invalid JSON"}))
+                continue
+
+            if not isinstance(msg, dict):
+                await ws.send_text(json.dumps({"type": "error", "message": "message must be an object"}))
+                continue
 
             if msg.get("type") != "start":
                 await ws.send_text(json.dumps({"type": "error", "message": "unknown message type"}))
                 continue
 
-            samples = int(msg.get("samples"))
+            samples = msg.get("samples")
+            if not validate_samples(samples):
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "error",
+                            "message": f"samples must be an integer between {MIN_SAMPLES} and {MAX_SAMPLES}",
+                        }
+                    )
+                )
+                continue
+
+            if ws in ws_to_job:
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "error",
+                            "code": "job_in_progress",
+                            "message": "a job is already running on this connection",
+                        }
+                    )
+                )
+                continue
+
             job_id = str(uuid.uuid4())
 
             job_to_ws[job_id] = ws

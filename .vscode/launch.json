@@ -6,13 +6,14 @@
             "type": "debugpy",
             "request": "attach",
             "connect": {
-                "host": "localhost",
+                "host": "backend",
                 "port": 5678
             },
+            "subProcess": true,
             "pathMappings": [
                 {
                     "localRoot": "${workspaceFolder}/backend",
-                    "remoteRoot": "/backend"
+                    "remoteRoot": "/app"
                 }
             ],
             "logToFile": false,
@@ -23,13 +24,14 @@
             "type": "debugpy",
             "request": "attach",
             "connect": {
-                "host": "localhost",
+                "host": "spark-worker",
                 "port": 5690
             },
+            "subProcess": true,
             "pathMappings": [
                 {
                     "localRoot": "${workspaceFolder}/spark-worker",
-                    "remoteRoot": "/spark-worker"
+                    "remoteRoot": "/app"
                 }
             ],
             "logToFile": false,

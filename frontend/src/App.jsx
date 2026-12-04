@@ -17,6 +17,12 @@ function wsUrlFromApiBase() {
       return `${proto}//${normalized}/ws`;
     }
   }
+
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  if (window.location.port === "5173") {
+    return `${protocol}//${window.location.hostname}:8000/ws`;
+  }
+  return `${protocol}//${window.location.host}/ws`;
 }
 
 export default function App() {
@@ -27,46 +33,91 @@ export default function App() {
   const [lastMessage, setLastMessage] = useState(null);
 
   const wsRef = useRef(null);
+  const reconnectTimerRef = useRef(null);
+  const jobTimeoutRef = useRef(null);
   const wsUrl = useMemo(() => wsUrlFromApiBase(), []);
 
   useEffect(() => {
-    console.debug("Connecting to WebSocket", wsUrl);
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    let reconnectAttempt = 0;
+    let disposed = false;
 
-    ws.onopen = () => {
-      console.debug("WebSocket open");
-      setStatus("ready");
-    };
-
-    ws.onclose = (evt) => {
-      console.debug("WebSocket closed", evt);
-      setStatus("disconnected");
-    };
-
-    ws.onerror = (evt) => {
-      console.error("WebSocket error", evt);
-      setStatus("error");
-    };
-
-    ws.onmessage = (evt) => {
-      console.debug("WebSocket message", evt.data);
-      const msg = JSON.parse(evt.data);
-      setLastMessage(msg);
-
-      if (msg.type === "started") {
-        setJobId(msg.job_id);
-        setResult(null);
-        setStatus("running");
-      } else if (msg.type === "result") {
-        setResult(msg);
-        setStatus(msg.error ? "error" : "done");
+    const clearJobTimeout = () => {
+      if (jobTimeoutRef.current) {
+        clearTimeout(jobTimeoutRef.current);
+        jobTimeoutRef.current = null;
       }
     };
 
+    const connect = () => {
+      if (disposed) return;
+      console.debug("Connecting to WebSocket", wsUrl);
+      setStatus("connecting");
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        console.debug("WebSocket open");
+        reconnectAttempt = 0;
+        setStatus("ready");
+      };
+
+      ws.onclose = () => {
+        console.debug("WebSocket closed");
+        clearJobTimeout();
+        if (!disposed) {
+          setStatus("disconnected");
+          reconnectAttempt += 1;
+          const delay = Math.min(1000 * 2 ** (reconnectAttempt - 1), 10000);
+          reconnectTimerRef.current = setTimeout(connect, delay);
+        }
+      };
+
+      ws.onerror = () => {
+        console.error("WebSocket error");
+        setStatus("error");
+      };
+
+      ws.onmessage = (evt) => {
+        console.debug("WebSocket message", evt.data);
+        let msg;
+        try {
+          msg = JSON.parse(evt.data);
+        } catch {
+          setLastMessage({ type: "error", message: "server sent invalid JSON" });
+          setResult({ error: "server sent invalid JSON" });
+          setStatus("error");
+          clearJobTimeout();
+          return;
+        }
+
+        setLastMessage(msg);
+        if (msg.type === "started") {
+          setJobId(msg.job_id);
+          setResult(null);
+          setStatus("running");
+        } else if (msg.type === "result") {
+          clearJobTimeout();
+          setResult(msg);
+          setStatus(msg.error ? "error" : "done");
+        } else if (msg.type === "error") {
+          clearJobTimeout();
+          setResult({ error: msg.message });
+          if (msg.code !== "job_in_progress") {
+            setJobId(null);
+            setStatus("error");
+          }
+        }
+      };
+    };
+
+    connect();
+
     return () => {
+      disposed = true;
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (jobTimeoutRef.current) clearTimeout(jobTimeoutRef.current);
       try {
-        ws.close();
+        wsRef.current?.close();
       } catch {}
     };
   }, [wsUrl]);
@@ -81,9 +132,16 @@ export default function App() {
     setJobId(null);
 
     ws.send(JSON.stringify({ type: "start", samples }));
+    if (jobTimeoutRef.current) clearTimeout(jobTimeoutRef.current);
+    jobTimeoutRef.current = setTimeout(() => {
+      setResult({ error: "job timed out waiting for a result" });
+      setJobId(null);
+      setStatus("error");
+    }, 5 * 60 * 1000);
   }
 
-  const canStart = status === "ready" || status === "done";
+  const canStart =
+    wsRef.current?.readyState === WebSocket.OPEN && status !== "running";
 
   return (
     <div className="app-container">
@@ -97,6 +155,7 @@ export default function App() {
             type="number"
             value={samples}
             min={1000}
+            max={10000000}
             step={1000}
             onChange={(e) => setSamples(Number(e.target.value))}
           />

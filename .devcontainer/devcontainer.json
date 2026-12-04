@@ -1,7 +1,7 @@
 {
   "name": "pi-kafka-spark",
   "dockerComposeFile": ["docker-compose.yml"],
-  "service": "backend-lb",
+  "service": "frontend",
   "workspaceFolder": "/workspaces/pi-kafka-spark",
   "customizations": {
     "vscode": {
@@ -19,6 +19,6 @@
   "mounts": [
     "source=${localWorkspaceFolder},target=/workspaces/pi-kafka-spark,type=bind"
   ],
-  "forwardPorts": [5173, 8000, 9092, 5678, 5690],
+  "forwardPorts": ["frontend-lb:5173", "backend-lb:8000", "kafka-ui:8080"],
   "shutdownAction" : "stopCompose"
 }
